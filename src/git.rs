@@ -31,12 +31,11 @@ pub fn sniff_git(map: &mut Map, dot_git_rel: &Path, is_dir: bool) -> String {
                 .strip_prefix("remote \"")
                 .and_then(|r| r.strip_suffix('"'))
                 .map(String::from);
-        } else if let Some(ref rem) = cur_remote {
-            if let Some(rest) = line.strip_prefix("url") {
-                if let Some(url) = rest.trim_start().strip_prefix('=') {
-                    remotes.push((rem.clone(), url.trim().to_string()));
-                }
-            }
+        } else if let Some(ref rem) = cur_remote
+            && let Some(rest) = line.strip_prefix("url")
+            && let Some(url) = rest.trim_start().strip_prefix('=')
+        {
+            remotes.push((rem.clone(), url.trim().to_string()));
         }
     }
 

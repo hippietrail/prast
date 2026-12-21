@@ -2,7 +2,7 @@ use crate::delve::{Eco, Kind, Node};
 
 pub fn draw(n: &Node, indent: usize) {
     let pad = "  ".repeat(indent);
-    let tags: Vec<&str> = n
+    let mut tags: Vec<&str> = n
         .ecos
         .iter()
         .map(|e| match e {
@@ -15,6 +15,9 @@ pub fn draw(n: &Node, indent: usize) {
             Eco::Ffi => "ffi",
         })
         .collect();
+    for fw in &n.frameworks {
+        tags.push(fw);
+    }
     let tag_str = if tags.is_empty() {
         String::new()
     } else {
@@ -60,6 +63,7 @@ fn is_collapsible_leaf(n: &Node) -> bool {
     n.kids.is_empty()
         && n.ecos.is_empty()
         && matches!(n.kind, Kind::Fog | Kind::Junk | Kind::Bundle | Kind::Subdir)
+        && n.frameworks.is_empty()
 }
 
 fn kind_icon(kind: Kind, eco: Option<Eco>) -> &'static str {
