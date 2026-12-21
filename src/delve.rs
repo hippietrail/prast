@@ -55,6 +55,7 @@ pub struct Node {
     pub rel: PathBuf,
     pub kind: Kind,
     pub ecos: Vec<Eco>,
+    pub frameworks: Vec<&'static str>,
     pub why: String,
     pub kids: Vec<Node>,
 }
@@ -90,12 +91,12 @@ pub fn delve(
             "unsupported archive (only dirs and .zip yet)",
         );
     }
-    if !map.is_zip && rel.as_os_str().is_empty() == false {
-        if let Ok(m) = fs::metadata(rel) {
-            if !seen.insert((m.dev(), m.ino())) {
-                return leaf(name, rel, Kind::Junk, "link cycle");
-            }
-        }
+    if !map.is_zip
+        && !rel.as_os_str().is_empty()
+        && let Ok(m) = fs::metadata(rel)
+        && !seen.insert((m.dev(), m.ino()))
+    {
+        return leaf(name, rel, Kind::Junk, "link cycle");
     }
 
     match name.as_str() {
@@ -129,6 +130,8 @@ pub fn delve(
         Ok(r) => r.clone(),
         Err(e) => return leaf(name, rel, Kind::Junk, &e.to_string()),
     };
+
+    let mut frameworks = crate::framework::sniff_dir_frameworks(room.dirs.iter());
 
     let has_git = room.dirs.contains(".git");
     let mut ecos = Vec::new();
@@ -191,6 +194,11 @@ pub fn delve(
             _ if is_media(f) => media += 1,
             _ => {}
         }
+        for fw in crate::framework::sniff_manifest_frameworks(map, &frel, f) {
+            if !frameworks.contains(&fw) {
+                frameworks.push(fw);
+            }
+        }
     }
 
     for (lname, target) in &room.links {
@@ -212,6 +220,7 @@ pub fn delve(
             ecos,
             why: format!("{media}/{fcnt} media"),
             kids,
+            frameworks,
         };
     }
 
@@ -260,6 +269,7 @@ pub fn delve(
             why.join(", ")
         },
         kids,
+        frameworks,
     }
 }
 
@@ -269,6 +279,7 @@ fn leaf(name: String, rel: &Path, kind: Kind, why: &str) -> Node {
         rel: rel.to_path_buf(),
         kind,
         ecos: vec![],
+        frameworks: vec![],
         why: why.into(),
         kids: vec![],
     }
@@ -312,6 +323,7 @@ pub fn sniff_file(p: &Path, name: &str) -> Node {
                 ecos: vec![Eco::Rust],
                 why: format!("Rust manifest ({size_hint})"),
                 kids: vec![],
+                frameworks: vec![],
             };
         }
         "Package.swift" => {
@@ -322,6 +334,7 @@ pub fn sniff_file(p: &Path, name: &str) -> Node {
                 ecos: vec![Eco::Swift],
                 why: format!("Swift manifest ({size_hint})"),
                 kids: vec![],
+                frameworks: vec![],
             };
         }
         "pyproject.toml" | "setup.py" | "requirements.txt" => {
@@ -332,6 +345,7 @@ pub fn sniff_file(p: &Path, name: &str) -> Node {
                 ecos: vec![Eco::Py],
                 why: format!("Python manifest ({size_hint})"),
                 kids: vec![],
+                frameworks: vec![],
             };
         }
         "build.zig" | "build.zig.zon" => {
@@ -342,6 +356,7 @@ pub fn sniff_file(p: &Path, name: &str) -> Node {
                 ecos: vec![Eco::Zig],
                 why: format!("Zig manifest ({size_hint})"),
                 kids: vec![],
+                frameworks: vec![],
             };
         }
         "CMakeLists.txt" | "Makefile" | "meson.build" => {
@@ -352,6 +367,7 @@ pub fn sniff_file(p: &Path, name: &str) -> Node {
                 ecos: vec![Eco::C],
                 why: format!("C/C++ build ({size_hint})"),
                 kids: vec![],
+                frameworks: vec![],
             };
         }
         "package.json" => {
@@ -362,6 +378,7 @@ pub fn sniff_file(p: &Path, name: &str) -> Node {
                 ecos: vec![Eco::Js],
                 why: format!("JS/Node manifest ({size_hint})"),
                 kids: vec![],
+                frameworks: vec![],
             };
         }
         "manifest.json" => {
@@ -376,6 +393,7 @@ pub fn sniff_file(p: &Path, name: &str) -> Node {
                 ecos: vec![Eco::Js],
                 why: format!("{desc} ({size_hint})"),
                 kids: vec![],
+                frameworks: vec![],
             };
         }
         "AGENTS.md" | "CLAUDE.md" | ".cursorrules" => {

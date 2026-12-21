@@ -1,4 +1,5 @@
 mod delve;
+mod framework;
 mod git;
 mod manifest;
 mod map;
@@ -18,10 +19,10 @@ fn expand_tilde(raw: &str) -> PathBuf {
         if let Ok(home) = env::var("HOME") {
             return PathBuf::from(home).join(rest);
         }
-    } else if raw == "~" {
-        if let Ok(home) = env::var("HOME") {
-            return PathBuf::from(home);
-        }
+    } else if raw == "~"
+        && let Ok(home) = env::var("HOME")
+    {
+        return PathBuf::from(home);
     }
     PathBuf::from(raw)
 }
