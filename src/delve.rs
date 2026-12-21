@@ -110,7 +110,10 @@ pub fn delve(
         ".vscode" | ".idea" | ".zed" | ".github" | ".swiftpm" => {
             return leaf(name, rel, Kind::Meta, "editor/ci config (weak)");
         }
-        "target" | ".build" | "node_modules" | "__pycache__" | ".venv" | "dist" => {
+        "target" | ".build" | "node_modules" | "__pycache__" | ".venv" | "venv" | "dist" => {
+            return leaf(name, rel, Kind::Junk, "build/dep artifact");
+        }
+        s if s.ends_with(".egg-info") => {
             return leaf(name, rel, Kind::Junk, "build/dep artifact");
         }
         "vendor" | "third_party" | "extern" | "deps" => {
