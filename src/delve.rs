@@ -122,8 +122,19 @@ pub fn delve(
         _ => {}
     }
 
-    if name.ends_with(".app") || name.ends_with(".framework") {
-        return leaf(name, rel, Kind::Bundle, "macOS bundle");
+    if [
+        ".app",
+        ".framework",
+        ".xcodeproj",
+        ".xcworkspace",
+        ".xcassets",
+        ".appex",
+        ".dSYM",
+    ]
+    .iter()
+    .any(|ext| name.ends_with(ext))
+    {
+        return leaf(name, rel, Kind::Bundle, "Xcode/Apple bundle");
     }
     if name.ends_with(".rep") {
         return leaf(name, rel, Kind::Bundle, "Ghidra project repo");
