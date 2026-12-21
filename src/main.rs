@@ -1,5 +1,6 @@
 mod delve;
 mod git;
+mod manifest;
 mod map;
 mod render;
 
