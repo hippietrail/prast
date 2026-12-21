@@ -144,34 +144,34 @@ pub fn delve(
         }
         match f.as_str() {
             "Cargo.toml" => {
-                ecos.push(Eco::Rust);
+                push_eco(&mut ecos, Eco::Rust);
                 why.push("Cargo.toml");
                 if let Ok(b) = map.peek(&frel, 4096) {
                     let s = String::from_utf8_lossy(&b);
                     if s.contains("cdylib") || s.contains("staticlib") {
-                        ecos.push(Eco::Ffi);
+                        push_eco(&mut ecos, Eco::Ffi);
                         why.push("cdylib/staticlib");
                     }
                 }
             }
             "Package.swift" => {
-                ecos.push(Eco::Swift);
+                push_eco(&mut ecos, Eco::Swift);
                 why.push("Package.swift");
             }
             "pyproject.toml" | "setup.py" | "requirements.txt" => {
-                ecos.push(Eco::Py);
+                push_eco(&mut ecos, Eco::Py);
                 why.push("python manifest");
             }
             "build.zig" | "build.zig.zon" => {
-                ecos.push(Eco::Zig);
+                push_eco(&mut ecos, Eco::Zig);
                 why.push("zig manifest");
             }
             "CMakeLists.txt" | "Makefile" | "meson.build" => {
-                ecos.push(Eco::C);
+                push_eco(&mut ecos, Eco::C);
                 why.push("c/c++ build");
             }
             "package.json" => {
-                ecos.push(Eco::Js);
+                push_eco(&mut ecos, Eco::Js);
                 why.push("package.json");
             }
             "AGENTS.md" | "CLAUDE.md" | ".cursorrules" => {
@@ -403,4 +403,10 @@ pub fn sniff_file(p: &Path, name: &str) -> Node {
         Kind::File,
         &format!("{kind_desc}, {size_hint}"),
     )
+}
+
+fn push_eco(ecos: &mut Vec<Eco>, eco: Eco) {
+    if !ecos.contains(&eco) {
+        ecos.push(eco);
+    }
 }
