@@ -174,6 +174,13 @@ pub fn delve(
                 push_eco(&mut ecos, Eco::Js);
                 why.push("package.json");
             }
+            "manifest.json" => {
+                let mk = crate::manifest::sniff_manifest(map, &frel);
+                if mk != crate::manifest::ManifestKind::Other {
+                    push_eco(&mut ecos, Eco::Js);
+                    why.push(crate::manifest::describe(mk));
+                }
+            }
             "AGENTS.md" | "CLAUDE.md" | ".cursorrules" => {
                 kids.push(leaf(f.clone(), &frel, Kind::Ai, "ai instructions"));
             }
@@ -354,6 +361,20 @@ pub fn sniff_file(p: &Path, name: &str) -> Node {
                 kind: Kind::Proj,
                 ecos: vec![Eco::Js],
                 why: format!("JS/Node manifest ({size_hint})"),
+                kids: vec![],
+            };
+        }
+        "manifest.json" => {
+            let mk = fs::read(p)
+                .map(|b| crate::manifest::sniff_manifest_bytes(&b[..b.len().min(4096)]))
+                .unwrap_or(crate::manifest::ManifestKind::Other);
+            let desc = crate::manifest::describe(mk);
+            return Node {
+                name: name.into(),
+                rel: rel.into(),
+                kind: Kind::Proj,
+                ecos: vec![Eco::Js],
+                why: format!("{desc} ({size_hint})"),
                 kids: vec![],
             };
         }
