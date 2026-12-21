@@ -1,0 +1,191 @@
+use crate::map::Map;
+use std::collections::HashSet;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+/// Structural role of a node in the project AST.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Confirmed software project with a recognized build/package manifest.
+    Proj,
+    /// Umbrella directory, monorepo, or workspace grouping child projects.
+    Hub,
+    /// Version-controlled directory (`.git`) with no recognized build manifest yet.
+    Repo,
+    /// Packaged application or framework bundle (`.app`, `.framework`, `.rep`).
+    Bundle,
+    /// AI assistant tooling or prompt instructions (`.beads`, `.cursor`, `CLAUDE.md`).
+    Ai,
+    /// Weak tooling, CI, or editor signal (`.vscode`, `.idea`, `.github`).
+    Meta,
+    /// Third-party or vendored dependency directory (`vendor/`, `third_party/`).
+    Vendor,
+    /// Directory dominated by non-code media, art, audio, or data files.
+    Assets,
+    /// Known unknown: tunnel entrance seen, not delved deeper due to lazy budget.
+    Fog,
+    /// High-confidence build output or dependency cache (`target/`, `.build/`, `node_modules/`).
+    Junk,
+    /// Unsupported archive format (`.tar.gz`, `.7z`, etc.) flagged for visibility.
+    Warn,
+    /// Symbolic link to another file or directory.
+    Link,
+    /// Standard structural subdirectory inside a project (`src/`, `Sources/`, `include/`).
+    Subdir,
+}
+
+/// Detected language, build ecosystem, or cross-language bridge trait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Eco {
+    Rust, Py, Zig, Swift, C, Js, Ffi,
+}
+
+#[derive(Debug)]
+pub struct Node {
+    pub name: String,
+    pub rel: PathBuf,
+    pub kind: Kind,
+    pub ecos: Vec<Eco>,
+    pub why: String,
+    pub kids: Vec<Node>,
+}
+
+pub fn unsupported_archive(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    [".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".7z", ".rar"]
+        .iter()
+        .any(|ext| low.ends_with(ext))
+}
+
+pub fn delve(map: &mut Map, rel: &Path, label: Option<&str>, depth: usize, seen: &mut HashSet<(u64, u64)>) -> Node {
+    let name = label.map(String::from).unwrap_or_else(|| {
+        rel.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "root".into())
+    });
+
+    if unsupported_archive(&name) {
+        return leaf(name, rel, Kind::Warn, "unsupported archive (only dirs and .zip yet)");
+    }
+    if !map.is_zip && rel.as_os_str().is_empty() == false {
+        if let Ok(m) = fs::metadata(rel) {
+            if !seen.insert((m.dev(), m.ino())) {
+                return leaf(name, rel, Kind::Junk, "link cycle");
+            }
+        }
+    }
+
+    match name.as_str() {
+        ".git" => return leaf(name, rel, Kind::Meta, "git metadata"),
+        ".beads" | ".cursor" | ".claude" | ".windsurf" => return leaf(name, rel, Kind::Ai, "ai assistant tooling"),
+        ".vscode" | ".idea" | ".zed" | ".github" | ".swiftpm" => return leaf(name, rel, Kind::Meta, "editor/ci config (weak)"),
+        "target" | ".build" | "node_modules" | "__pycache__" | ".venv" | "dist" => {
+            return leaf(name, rel, Kind::Junk, "build/dep artifact");
+        }
+        "vendor" | "third_party" | "extern" | "deps" => return leaf(name, rel, Kind::Vendor, "vendored deps"),
+        _ => {}
+    }
+
+    if name.ends_with(".app") || name.ends_with(".framework") {
+        return leaf(name, rel, Kind::Bundle, "macOS bundle");
+    }
+    if name.ends_with(".rep") {
+        return leaf(name, rel, Kind::Bundle, "Ghidra project repo");
+    }
+
+    let room = match map.explore(rel) {
+        Ok(r) => r.clone(),
+        Err(e) => return leaf(name, rel, Kind::Junk, &e.to_string()),
+    };
+
+    let has_git = room.dirs.contains(".git");
+    let mut ecos = Vec::new();
+    let mut why = Vec::new();
+    let mut kids = Vec::new();
+    let mut media = 0usize;
+
+    for f in &room.files {
+        let frel = rel.join(f);
+        if unsupported_archive(f) {
+            kids.push(leaf(f.clone(), &frel, Kind::Warn, "unsupported archive"));
+            continue;
+        }
+        match f.as_str() {
+            "Cargo.toml" => {
+                ecos.push(Eco::Rust);
+                why.push("Cargo.toml");
+                if let Ok(b) = map.peek(&frel, 4096) {
+                    let s = String::from_utf8_lossy(&b);
+                    if s.contains("cdylib") || s.contains("staticlib") {
+                        ecos.push(Eco::Ffi);
+                        why.push("cdylib/staticlib");
+                    }
+                }
+            }
+            "Package.swift" => { ecos.push(Eco::Swift); why.push("Package.swift"); }
+            "pyproject.toml" | "setup.py" | "requirements.txt" => { ecos.push(Eco::Py); why.push("python manifest"); }
+            "build.zig" | "build.zig.zon" => { ecos.push(Eco::Zig); why.push("zig manifest"); }
+            "CMakeLists.txt" | "Makefile" | "meson.build" => { ecos.push(Eco::C); why.push("c/c++ build"); }
+            "package.json" => { ecos.push(Eco::Js); why.push("package.json"); }
+            "AGENTS.md" | "CLAUDE.md" | ".cursorrules" => {
+                kids.push(leaf(f.clone(), &frel, Kind::Ai, "ai instructions"));
+            }
+            _ if is_media(f) => media += 1,
+            _ => {}
+        }
+    }
+
+    for (lname, target) in &room.links {
+        kids.push(leaf(lname.clone(), &rel.join(lname), Kind::Link, &format!("-> {}", target.display())));
+    }
+
+    let is_proj = !ecos.is_empty();
+    let fcnt = room.files.len();
+    if !is_proj && fcnt >= 4 && media * 2 >= fcnt {
+        return Node { name, rel: rel.to_path_buf(), kind: Kind::Assets, ecos, why: format!("{media}/{fcnt} media"), kids };
+    }
+
+    let max_depth = if has_git { 3 } else { 2 };
+    for d in &room.dirs {
+        let drel = rel.join(d);
+        if depth >= max_depth && !is_proj {
+            kids.push(leaf(d.clone(), &drel, Kind::Fog, "unexplored (use `dig`)"));
+        } else if is_proj && matches!(d.as_str(), "src" | "Sources" | "include" | "tests" | "Tests" | "docs") {
+            kids.push(leaf(d.clone(), &drel, Kind::Subdir, "project subdir"));
+        } else {
+            kids.push(delve(map, &drel, None, depth + 1, seen));
+        }
+    }
+
+    let kind = if is_proj {
+        Kind::Proj
+    } else if kids.iter().any(|k| matches!(k.kind, Kind::Proj | Kind::Hub | Kind::Repo | Kind::Bundle)) {
+        why.push("contains subprojects/bundles");
+        Kind::Hub
+    } else if has_git {
+        why.push(".git without recognized manifest");
+        Kind::Repo
+    } else if depth == 0 {
+        Kind::Hub
+    } else {
+        Kind::Fog
+    };
+
+    Node {
+        name,
+        rel: rel.to_path_buf(),
+        kind,
+        ecos,
+        why: if why.is_empty() { "no markers".into() } else { why.join(", ") },
+        kids,
+    }
+}
+
+fn leaf(name: String, rel: &Path, kind: Kind, why: &str) -> Node {
+    Node { name, rel: rel.to_path_buf(), kind, ecos: vec![], why: why.into(), kids: vec![] }
+}
+
+fn is_media(f: &str) -> bool {
+    Path::new(f).extension().and_then(|s| s.to_str()).is_some_and(|e| {
+        matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "wav" | "ogg" | "mp4" | "svg" | "ttf")
+    })
+}
