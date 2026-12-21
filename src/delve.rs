@@ -99,7 +99,10 @@ pub fn delve(
     }
 
     match name.as_str() {
-        ".git" => return leaf(name, rel, Kind::Meta, "git metadata"),
+        ".git" => {
+            let desc = crate::git::sniff_git(map, rel, true);
+            return leaf(name, rel, Kind::Meta, &desc);
+        }
         ".beads" | ".cursor" | ".claude" | ".windsurf" => {
             return leaf(name, rel, Kind::Ai, "ai assistant tooling");
         }
@@ -173,6 +176,10 @@ pub fn delve(
             }
             "AGENTS.md" | "CLAUDE.md" | ".cursorrules" => {
                 kids.push(leaf(f.clone(), &frel, Kind::Ai, "ai instructions"));
+            }
+            ".git" => {
+                let desc = crate::git::sniff_git(map, &frel, false);
+                kids.push(leaf(f.clone(), &frel, Kind::Meta, &desc));
             }
             _ if is_media(f) => media += 1,
             _ => {}
