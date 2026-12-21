@@ -2,7 +2,7 @@ mod delve;
 mod map;
 mod render;
 
-use delve::{delve, unsupported_archive, Node};
+use delve::{Node, delve, unsupported_archive};
 use map::{CrateZip, Map};
 use render::{collect_unknowns, draw};
 use std::collections::HashSet;
@@ -26,18 +26,46 @@ fn expand_tilde(raw: &str) -> PathBuf {
 
 fn load_target(raw: &str) -> io::Result<Option<(String, Map, Node)>> {
     let target = expand_tilde(raw);
+    if !target.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("not found: {}", target.display()),
+        ));
+    }
+
     let label = fs::canonicalize(&target)
         .ok()
         .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
         .unwrap_or_else(|| target.display().to_string());
+
+    let is_zip = target
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    if is_zip {
+        let mut map = Map::from_zip(CrateZip::open(&target)?);
+        let mut seen = HashSet::new();
+        let root = delve(&mut map, Path::new(""), Some(&label), 0, &mut seen);
+        return Ok(Some((label, map, root)));
+    }
+
+    if target.is_file() {
+        let root = delve::sniff_file(&target, &label);
+        let map = Map::from_fs(
+            target
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf(),
+        );
+        return Ok(Some((label, map, root)));
+    }
 
     if unsupported_archive(&label) {
         eprintln!("⚠️  {label}: archive format not yet supported (dirs and .zip only)");
         return Ok(None);
     }
 
-    let is_zip = target.extension().and_then(|s| s.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-    let mut map = if is_zip { Map::from_zip(CrateZip::open(&target)?) } else { Map::from_fs(target) };
+    let mut map = Map::from_fs(target);
     let mut seen = HashSet::new();
     let root = delve(&mut map, Path::new(""), Some(&label), 0, &mut seen);
     Ok(Some((label, map, root)))
@@ -61,7 +89,9 @@ fn main() -> io::Result<()> {
     let initial = args.get(1).map(String::as_str).unwrap_or(".");
     let repl = args.iter().any(|a| a == "-i");
 
-    let Some((mut label, mut map, mut root)) = load_target(initial)? else { return Ok(()) };
+    let Some((mut label, mut map, mut root)) = load_target(initial)? else {
+        return Ok(());
+    };
     draw(&root, 0);
 
     if !repl {
@@ -85,12 +115,22 @@ fn main() -> io::Result<()> {
             ["q"] | ["quit"] | ["exit"] => break,
             ["?"] | ["help"] => help(),
             ["open", p] => match load_target(p) {
-                Ok(Some((l, m, r))) => { label = l; map = m; root = r; draw(&root, 0); }
+                Ok(Some((l, m, r))) => {
+                    label = l;
+                    map = m;
+                    root = r;
+                    draw(&root, 0);
+                }
                 Ok(None) => {}
                 Err(e) => println!("err: {e}"),
             },
             ["rescan"] => {
-                let stale: Vec<PathBuf> = map.rooms.keys().filter(|k| map.is_stale(k)).cloned().collect();
+                let stale: Vec<PathBuf> = map
+                    .rooms
+                    .keys()
+                    .filter(|k| map.is_stale(k))
+                    .cloned()
+                    .collect();
                 for k in stale {
                     map.rooms.remove(&k);
                 }

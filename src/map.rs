@@ -72,7 +72,13 @@ pub fn is_os_junk(name: &str) -> bool {
 
 impl Map {
     pub fn from_fs(root: PathBuf) -> Self {
-        Self { is_zip: false, rooms: BTreeMap::new(), handles: BTreeMap::new(), zip: None, fs_root: root }
+        Self {
+            is_zip: false,
+            rooms: BTreeMap::new(),
+            handles: BTreeMap::new(),
+            zip: None,
+            fs_root: root,
+        }
     }
 
     pub fn from_zip(z: CrateZip) -> Self {
@@ -88,7 +94,11 @@ impl Map {
         rooms.insert(PathBuf::new(), blank());
 
         for (p, is_dir, h) in z.paths() {
-            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+            let name = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
             if is_os_junk(&name) {
                 continue;
             }
@@ -97,30 +107,62 @@ impl Map {
             } else {
                 handles.insert(p.clone(), h);
                 if let Some(par) = p.parent() {
-                    rooms.entry(par.to_path_buf()).or_insert_with(blank).files.insert(name);
+                    rooms
+                        .entry(par.to_path_buf())
+                        .or_insert_with(blank)
+                        .files
+                        .insert(name);
                 }
             }
             // Walk ancestor directories only (starting at p.parent(), NOT p itself!)
-            let mut cur_opt = if is_dir { Some(p.as_path()) } else { p.parent() };
+            let mut cur_opt = if is_dir {
+                Some(p.as_path())
+            } else {
+                p.parent()
+            };
             while let Some(cur) = cur_opt {
                 if let Some(par) = cur.parent() {
                     if let Some(dname) = cur.file_name().and_then(|s| s.to_str()) {
-                        rooms.entry(par.to_path_buf()).or_insert_with(blank).dirs.insert(dname.into());
+                        rooms
+                            .entry(par.to_path_buf())
+                            .or_insert_with(blank)
+                            .dirs
+                            .insert(dname.into());
                     }
-                    cur_opt = if par.as_os_str().is_empty() { None } else { Some(par) };
+                    cur_opt = if par.as_os_str().is_empty() {
+                        None
+                    } else {
+                        Some(par)
+                    };
                 } else {
                     break;
                 }
             }
         }
-        Self { is_zip: true, rooms, handles, zip: Some(Box::new(z)), fs_root: PathBuf::new() }
+        Self {
+            is_zip: true,
+            rooms,
+            handles,
+            zip: Some(Box::new(z)),
+            fs_root: PathBuf::new(),
+        }
     }
 
     pub fn explore(&mut self, rel: &Path) -> io::Result<&Room> {
         if !self.is_zip && !self.rooms.get(rel).is_some_and(|r| r.explored) {
-            let full = if rel.as_os_str().is_empty() { self.fs_root.clone() } else { self.fs_root.join(rel) };
+            let full = if rel.as_os_str().is_empty() {
+                self.fs_root.clone()
+            } else {
+                self.fs_root.join(rel)
+            };
             let mtime = fs::metadata(&full).and_then(|m| m.modified()).ok();
-            let mut room = Room { explored: true, mtime, dirs: BTreeSet::new(), files: BTreeSet::new(), links: BTreeMap::new() };
+            let mut room = Room {
+                explored: true,
+                mtime,
+                dirs: BTreeSet::new(),
+                files: BTreeSet::new(),
+                links: BTreeMap::new(),
+            };
             for ent in fs::read_dir(&full)? {
                 let ent = ent?;
                 let name = ent.file_name().to_string_lossy().into_owned();
@@ -140,12 +182,17 @@ impl Map {
             }
             self.rooms.insert(rel.to_path_buf(), room);
         }
-        self.rooms.get(rel).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no room"))
+        self.rooms
+            .get(rel)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no room"))
     }
 
     pub fn peek(&mut self, rel: &Path, n: usize) -> io::Result<Vec<u8>> {
         if let Some(z) = &mut self.zip {
-            let h = *self.handles.get(rel).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not in zip"))?;
+            let h = *self
+                .handles
+                .get(rel)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not in zip"))?;
             z.read_head(h, n)
         } else {
             let mut f = File::open(self.fs_root.join(rel))?;
@@ -160,8 +207,17 @@ impl Map {
         if self.is_zip {
             return false;
         }
-        let Some(cached) = self.rooms.get(rel).and_then(|r| r.mtime) else { return false };
-        let full = if rel.as_os_str().is_empty() { self.fs_root.clone() } else { self.fs_root.join(rel) };
-        fs::metadata(full).and_then(|m| m.modified()).ok().is_some_and(|now| now != cached)
+        let Some(cached) = self.rooms.get(rel).and_then(|r| r.mtime) else {
+            return false;
+        };
+        let full = if rel.as_os_str().is_empty() {
+            self.fs_root.clone()
+        } else {
+            self.fs_root.join(rel)
+        };
+        fs::metadata(full)
+            .and_then(|m| m.modified())
+            .ok()
+            .is_some_and(|now| now != cached)
     }
 }

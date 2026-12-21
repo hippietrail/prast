@@ -33,12 +33,20 @@ pub enum Kind {
     Link,
     /// Standard structural subdirectory inside a project (`src/`, `Sources/`, `include/`).
     Subdir,
+    /// Standalone file inspected directly on the CLI or via REPL `open`.
+    File,
 }
 
 /// Detected language, build ecosystem, or cross-language bridge trait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Eco {
-    Rust, Py, Zig, Swift, C, Js, Ffi,
+    Rust,
+    Py,
+    Zig,
+    Swift,
+    C,
+    Js,
+    Ffi,
 }
 
 #[derive(Debug)]
@@ -53,18 +61,34 @@ pub struct Node {
 
 pub fn unsupported_archive(name: &str) -> bool {
     let low = name.to_ascii_lowercase();
-    [".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".7z", ".rar"]
-        .iter()
-        .any(|ext| low.ends_with(ext))
+    [
+        ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".7z",
+        ".rar",
+    ]
+    .iter()
+    .any(|ext| low.ends_with(ext))
 }
 
-pub fn delve(map: &mut Map, rel: &Path, label: Option<&str>, depth: usize, seen: &mut HashSet<(u64, u64)>) -> Node {
+pub fn delve(
+    map: &mut Map,
+    rel: &Path,
+    label: Option<&str>,
+    depth: usize,
+    seen: &mut HashSet<(u64, u64)>,
+) -> Node {
     let name = label.map(String::from).unwrap_or_else(|| {
-        rel.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "root".into())
+        rel.file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "root".into())
     });
 
     if unsupported_archive(&name) {
-        return leaf(name, rel, Kind::Warn, "unsupported archive (only dirs and .zip yet)");
+        return leaf(
+            name,
+            rel,
+            Kind::Warn,
+            "unsupported archive (only dirs and .zip yet)",
+        );
     }
     if !map.is_zip && rel.as_os_str().is_empty() == false {
         if let Ok(m) = fs::metadata(rel) {
@@ -76,12 +100,18 @@ pub fn delve(map: &mut Map, rel: &Path, label: Option<&str>, depth: usize, seen:
 
     match name.as_str() {
         ".git" => return leaf(name, rel, Kind::Meta, "git metadata"),
-        ".beads" | ".cursor" | ".claude" | ".windsurf" => return leaf(name, rel, Kind::Ai, "ai assistant tooling"),
-        ".vscode" | ".idea" | ".zed" | ".github" | ".swiftpm" => return leaf(name, rel, Kind::Meta, "editor/ci config (weak)"),
+        ".beads" | ".cursor" | ".claude" | ".windsurf" => {
+            return leaf(name, rel, Kind::Ai, "ai assistant tooling");
+        }
+        ".vscode" | ".idea" | ".zed" | ".github" | ".swiftpm" => {
+            return leaf(name, rel, Kind::Meta, "editor/ci config (weak)");
+        }
         "target" | ".build" | "node_modules" | "__pycache__" | ".venv" | "dist" => {
             return leaf(name, rel, Kind::Junk, "build/dep artifact");
         }
-        "vendor" | "third_party" | "extern" | "deps" => return leaf(name, rel, Kind::Vendor, "vendored deps"),
+        "vendor" | "third_party" | "extern" | "deps" => {
+            return leaf(name, rel, Kind::Vendor, "vendored deps");
+        }
         _ => {}
     }
 
@@ -121,11 +151,26 @@ pub fn delve(map: &mut Map, rel: &Path, label: Option<&str>, depth: usize, seen:
                     }
                 }
             }
-            "Package.swift" => { ecos.push(Eco::Swift); why.push("Package.swift"); }
-            "pyproject.toml" | "setup.py" | "requirements.txt" => { ecos.push(Eco::Py); why.push("python manifest"); }
-            "build.zig" | "build.zig.zon" => { ecos.push(Eco::Zig); why.push("zig manifest"); }
-            "CMakeLists.txt" | "Makefile" | "meson.build" => { ecos.push(Eco::C); why.push("c/c++ build"); }
-            "package.json" => { ecos.push(Eco::Js); why.push("package.json"); }
+            "Package.swift" => {
+                ecos.push(Eco::Swift);
+                why.push("Package.swift");
+            }
+            "pyproject.toml" | "setup.py" | "requirements.txt" => {
+                ecos.push(Eco::Py);
+                why.push("python manifest");
+            }
+            "build.zig" | "build.zig.zon" => {
+                ecos.push(Eco::Zig);
+                why.push("zig manifest");
+            }
+            "CMakeLists.txt" | "Makefile" | "meson.build" => {
+                ecos.push(Eco::C);
+                why.push("c/c++ build");
+            }
+            "package.json" => {
+                ecos.push(Eco::Js);
+                why.push("package.json");
+            }
             "AGENTS.md" | "CLAUDE.md" | ".cursorrules" => {
                 kids.push(leaf(f.clone(), &frel, Kind::Ai, "ai instructions"));
             }
@@ -135,13 +180,25 @@ pub fn delve(map: &mut Map, rel: &Path, label: Option<&str>, depth: usize, seen:
     }
 
     for (lname, target) in &room.links {
-        kids.push(leaf(lname.clone(), &rel.join(lname), Kind::Link, &format!("-> {}", target.display())));
+        kids.push(leaf(
+            lname.clone(),
+            &rel.join(lname),
+            Kind::Link,
+            &format!("-> {}", target.display()),
+        ));
     }
 
     let is_proj = !ecos.is_empty();
     let fcnt = room.files.len();
     if !is_proj && fcnt >= 4 && media * 2 >= fcnt {
-        return Node { name, rel: rel.to_path_buf(), kind: Kind::Assets, ecos, why: format!("{media}/{fcnt} media"), kids };
+        return Node {
+            name,
+            rel: rel.to_path_buf(),
+            kind: Kind::Assets,
+            ecos,
+            why: format!("{media}/{fcnt} media"),
+            kids,
+        };
     }
 
     let max_depth = if has_git { 3 } else { 2 };
@@ -149,7 +206,12 @@ pub fn delve(map: &mut Map, rel: &Path, label: Option<&str>, depth: usize, seen:
         let drel = rel.join(d);
         if depth >= max_depth && !is_proj {
             kids.push(leaf(d.clone(), &drel, Kind::Fog, "unexplored (use `dig`)"));
-        } else if is_proj && matches!(d.as_str(), "src" | "Sources" | "include" | "tests" | "Tests" | "docs") {
+        } else if is_proj
+            && matches!(
+                d.as_str(),
+                "src" | "Sources" | "include" | "tests" | "Tests" | "docs"
+            )
+        {
             kids.push(leaf(d.clone(), &drel, Kind::Subdir, "project subdir"));
         } else {
             kids.push(delve(map, &drel, None, depth + 1, seen));
@@ -158,7 +220,10 @@ pub fn delve(map: &mut Map, rel: &Path, label: Option<&str>, depth: usize, seen:
 
     let kind = if is_proj {
         Kind::Proj
-    } else if kids.iter().any(|k| matches!(k.kind, Kind::Proj | Kind::Hub | Kind::Repo | Kind::Bundle)) {
+    } else if kids
+        .iter()
+        .any(|k| matches!(k.kind, Kind::Proj | Kind::Hub | Kind::Repo | Kind::Bundle))
+    {
         why.push("contains subprojects/bundles");
         Kind::Hub
     } else if has_git {
@@ -175,17 +240,160 @@ pub fn delve(map: &mut Map, rel: &Path, label: Option<&str>, depth: usize, seen:
         rel: rel.to_path_buf(),
         kind,
         ecos,
-        why: if why.is_empty() { "no markers".into() } else { why.join(", ") },
+        why: if why.is_empty() {
+            "no markers".into()
+        } else {
+            why.join(", ")
+        },
         kids,
     }
 }
 
 fn leaf(name: String, rel: &Path, kind: Kind, why: &str) -> Node {
-    Node { name, rel: rel.to_path_buf(), kind, ecos: vec![], why: why.into(), kids: vec![] }
+    Node {
+        name,
+        rel: rel.to_path_buf(),
+        kind,
+        ecos: vec![],
+        why: why.into(),
+        kids: vec![],
+    }
 }
 
 fn is_media(f: &str) -> bool {
-    Path::new(f).extension().and_then(|s| s.to_str()).is_some_and(|e| {
-        matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "wav" | "ogg" | "mp4" | "svg" | "ttf")
-    })
+    Path::new(f)
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "gif" | "wav" | "ogg" | "mp4" | "svg" | "ttf"
+            )
+        })
+}
+
+/// Classify a standalone file passed directly on the CLI or via REPL `open`.
+pub fn sniff_file(p: &Path, name: &str) -> Node {
+    let rel = Path::new("");
+    if unsupported_archive(name) {
+        return leaf(
+            name.into(),
+            rel,
+            Kind::Warn,
+            "unsupported archive (only dirs and .zip yet)",
+        );
+    }
+    if crate::map::is_os_junk(name) {
+        return leaf(name.into(), rel, Kind::Junk, "OS metadata junk");
+    }
+    let meta_len = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let size_hint = format!("{meta_len} B");
+
+    match name {
+        "Cargo.toml" => {
+            return Node {
+                name: name.into(),
+                rel: rel.into(),
+                kind: Kind::Proj,
+                ecos: vec![Eco::Rust],
+                why: format!("Rust manifest ({size_hint})"),
+                kids: vec![],
+            };
+        }
+        "Package.swift" => {
+            return Node {
+                name: name.into(),
+                rel: rel.into(),
+                kind: Kind::Proj,
+                ecos: vec![Eco::Swift],
+                why: format!("Swift manifest ({size_hint})"),
+                kids: vec![],
+            };
+        }
+        "pyproject.toml" | "setup.py" | "requirements.txt" => {
+            return Node {
+                name: name.into(),
+                rel: rel.into(),
+                kind: Kind::Proj,
+                ecos: vec![Eco::Py],
+                why: format!("Python manifest ({size_hint})"),
+                kids: vec![],
+            };
+        }
+        "build.zig" | "build.zig.zon" => {
+            return Node {
+                name: name.into(),
+                rel: rel.into(),
+                kind: Kind::Proj,
+                ecos: vec![Eco::Zig],
+                why: format!("Zig manifest ({size_hint})"),
+                kids: vec![],
+            };
+        }
+        "CMakeLists.txt" | "Makefile" | "meson.build" => {
+            return Node {
+                name: name.into(),
+                rel: rel.into(),
+                kind: Kind::Proj,
+                ecos: vec![Eco::C],
+                why: format!("C/C++ build ({size_hint})"),
+                kids: vec![],
+            };
+        }
+        "package.json" => {
+            return Node {
+                name: name.into(),
+                rel: rel.into(),
+                kind: Kind::Proj,
+                ecos: vec![Eco::Js],
+                why: format!("JS/Node manifest ({size_hint})"),
+                kids: vec![],
+            };
+        }
+        "AGENTS.md" | "CLAUDE.md" | ".cursorrules" => {
+            return leaf(
+                name.into(),
+                rel,
+                Kind::Ai,
+                &format!("AI instructions ({size_hint})"),
+            );
+        }
+        _ if name.ends_with(".code-workspace") || name.ends_with(".sln") => {
+            return leaf(
+                name.into(),
+                rel,
+                Kind::Hub,
+                &format!("workspace file ({size_hint})"),
+            );
+        }
+        _ if is_media(name) => {
+            return leaf(
+                name.into(),
+                rel,
+                Kind::Assets,
+                &format!("media file ({size_hint})"),
+            );
+        }
+        _ => {}
+    }
+
+    let kind_desc = if let Ok(mut f) = fs::File::open(p) {
+        use std::io::Read;
+        let mut buf = [0u8; 512];
+        let n = f.read(&mut buf).unwrap_or(0);
+        if buf[..n].contains(&0) {
+            "binary file"
+        } else {
+            "text file"
+        }
+    } else {
+        "unreadable file"
+    };
+
+    leaf(
+        name.into(),
+        rel,
+        Kind::File,
+        &format!("{kind_desc}, {size_hint}"),
+    )
 }

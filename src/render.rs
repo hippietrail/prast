@@ -2,17 +2,31 @@ use crate::delve::{Eco, Kind, Node};
 
 pub fn draw(n: &Node, indent: usize) {
     let pad = "  ".repeat(indent);
-    let tags: Vec<&str> = n.ecos.iter().map(|e| match e {
-        Eco::Rust => "rust",
-        Eco::Py => "py",
-        Eco::Zig => "zig",
-        Eco::Swift => "swift",
-        Eco::C => "c/c++",
-        Eco::Js => "js",
-        Eco::Ffi => "ffi",
-    }).collect();
-    let tag_str = if tags.is_empty() { String::new() } else { format!(" [{}]", tags.join("+")) };
-    println!("{pad}{} {}{tag_str}  ({:?}: {})", icon(n), n.name, n.kind, n.why);
+    let tags: Vec<&str> = n
+        .ecos
+        .iter()
+        .map(|e| match e {
+            Eco::Rust => "rust",
+            Eco::Py => "py",
+            Eco::Zig => "zig",
+            Eco::Swift => "swift",
+            Eco::C => "c/c++",
+            Eco::Js => "js",
+            Eco::Ffi => "ffi",
+        })
+        .collect();
+    let tag_str = if tags.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", tags.join("+"))
+    };
+    println!(
+        "{pad}{} {}{tag_str}  ({:?}: {})",
+        icon(n),
+        n.name,
+        n.kind,
+        n.why
+    );
     for k in &n.kids {
         draw(k, indent + 1);
     }
@@ -44,6 +58,7 @@ fn icon(n: &Node) -> &'static str {
         Kind::Warn => "⚠️",
         Kind::Link => "🔗",
         Kind::Subdir => "📂",
+        Kind::File => "📄",
     }
 }
 
