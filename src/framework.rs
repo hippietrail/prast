@@ -1,4 +1,4 @@
-use crate::map::Map;
+use crate::map::{Map, Room};
 use std::path::Path;
 
 /// Sniff GUI and application frameworks from a manifest's first 4 KB.
@@ -61,4 +61,47 @@ fn check(out: &mut Vec<&'static str>, haystack: &str, needles: &[&str], label: &
     if !out.contains(&label) && needles.iter().any(|n| haystack.contains(n)) {
         out.push(label);
     }
+}
+
+/// Detect Ghidra extension / processor module layouts.
+pub fn sniff_ghidra_extension(
+    map: &mut Map,
+    rel: &Path,
+    room: &Room,
+    frameworks: &mut Vec<&'static str>,
+) -> Option<&'static str> {
+    let mut reason = None;
+
+    if room.dirs.contains("ghidra_scripts") {
+        reason = Some("ghidra extension (ghidra_scripts/)");
+    } else if room.dirs.contains("data")
+        && map
+            .explore(&rel.join("data"))
+            .is_ok_and(|sub| sub.dirs.contains("languages"))
+    {
+        reason = Some("ghidra extension (data/languages/)");
+    } else if room.dirs.contains("os")
+        && map.explore(&rel.join("os")).is_ok_and(|sub| {
+            [
+                "linux_x86_64",
+                "linux_arm_64",
+                "mac_x86_64",
+                "mac_arm_64",
+                "win_x86_64",
+            ]
+            .iter()
+            .any(|plat| sub.dirs.contains(*plat))
+        })
+    {
+        reason = Some("ghidra extension (os/<platform>/)");
+    } else if room.files.contains("extension.properties") || room.files.contains("Module.manifest")
+    {
+        reason = Some("ghidra extension manifest");
+    }
+
+    if reason.is_some() && !frameworks.contains(&"ghidra") {
+        frameworks.push("ghidra");
+    }
+
+    reason
 }

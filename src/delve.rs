@@ -136,6 +136,8 @@ pub fn delve(
 
     let mut frameworks = crate::framework::sniff_dir_frameworks(room.dirs.iter());
 
+    let ghidra_why = crate::framework::sniff_ghidra_extension(map, rel, &room, &mut frameworks);
+
     let has_git = room.dirs.contains(".git");
     let mut ecos = Vec::new();
     let mut why = Vec::new();
@@ -213,7 +215,10 @@ pub fn delve(
         ));
     }
 
-    let is_proj = !ecos.is_empty();
+    if let Some(reason) = ghidra_why {
+        why.push(reason);
+    }
+    let is_proj = !ecos.is_empty() || ghidra_why.is_some();
     let fcnt = room.files.len();
     if !is_proj && fcnt >= 4 && media * 2 >= fcnt {
         return Node {
