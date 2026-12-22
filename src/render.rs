@@ -1,4 +1,4 @@
-use crate::delve::{Eco, Kind, Node};
+use crate::model::{Eco, Kind, Node};
 
 pub fn draw(n: &Node, indent: usize) {
     let pad = "  ".repeat(indent);

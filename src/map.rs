@@ -220,4 +220,18 @@ impl Map {
             .ok()
             .is_some_and(|now| now != cached)
     }
+
+    #[cfg(unix)]
+    pub fn dev_ino(&self, rel: &Path) -> Option<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        if self.is_zip {
+            return None;
+        }
+        let full = if rel.as_os_str().is_empty() {
+            self.fs_root.clone()
+        } else {
+            self.fs_root.join(rel)
+        };
+        fs::metadata(full).ok().map(|m| (m.dev(), m.ino()))
+    }
 }

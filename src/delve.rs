@@ -1,73 +1,22 @@
-use crate::map::Map;
 use std::collections::HashSet;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// Structural role of a node in the project AST.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// Confirmed software project with a recognized build/package manifest.
-    Proj,
-    /// Umbrella directory, monorepo, or workspace grouping child projects.
-    Hub,
-    /// Version-controlled directory (`.git`) with no recognized build manifest yet.
-    Repo,
-    /// Packaged application or framework bundle (`.app`, `.framework`, `.rep`).
-    Bundle,
-    /// AI assistant tooling or prompt instructions (`.beads`, `.cursor`, `CLAUDE.md`).
-    Ai,
-    /// Weak tooling, CI, or editor signal (`.vscode`, `.idea`, `.github`).
-    Meta,
-    /// Third-party or vendored dependency directory (`vendor/`, `third_party/`).
-    Vendor,
-    /// Directory dominated by non-code media, art, audio, or data files.
-    Assets,
-    /// Known unknown: tunnel entrance seen, not delved deeper due to lazy budget.
-    Fog,
-    /// High-confidence build output or dependency cache (`target/`, `.build/`, `node_modules/`).
-    Junk,
-    /// Unsupported archive format (`.tar.gz`, `.7z`, etc.) flagged for visibility.
-    Warn,
-    /// Symbolic link to another file or directory.
-    Link,
-    /// Standard structural subdirectory inside a project (`src/`, `Sources/`, `include/`).
-    Subdir,
-    /// Standalone file inspected directly on the CLI or via REPL `open`.
-    File,
-}
+use crate::map::Map;
+use crate::model::{Eco, Kind, Node, leaf, push_eco, unsupported_archive};
 
-/// Detected language, build ecosystem, or cross-language bridge trait.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Eco {
-    Rust,
-    Py,
-    Zig,
-    Swift,
-    C,
-    Js,
-    Ffi,
-}
-
-#[derive(Debug)]
-pub struct Node {
-    pub name: String,
-    pub rel: PathBuf,
-    pub kind: Kind,
-    pub ecos: Vec<Eco>,
-    pub frameworks: Vec<&'static str>,
-    pub why: String,
-    pub kids: Vec<Node>,
-}
-
-pub fn unsupported_archive(name: &str) -> bool {
-    let low = name.to_ascii_lowercase();
-    [
-        ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".7z",
-        ".rar",
-    ]
-    .iter()
-    .any(|ext| low.ends_with(ext))
+fn match_manifest(name: &str) -> Option<(Eco, &'static str)> {
+    match name {
+        "Cargo.toml" => Some((Eco::Rust, "Cargo.toml")),
+        "Package.swift" => Some((Eco::Swift, "Package.swift")),
+        "pyproject.toml" | "setup.py" | "requirements.txt" => {
+            Some((Eco::Py, "python manifest"))
+        }
+        "build.zig" | "build.zig.zon" => Some((Eco::Zig, "zig manifest")),
+        "CMakeLists.txt" | "Makefile" | "meson.build" => Some((Eco::C, "c/c++ build")),
+        "package.json" => Some((Eco::Js, "package.json")),
+        _ => None,
+    }
 }
 
 pub fn delve(
@@ -91,10 +40,9 @@ pub fn delve(
             "unsupported archive (only dirs and .zip yet)",
         );
     }
-    if !map.is_zip
-        && !rel.as_os_str().is_empty()
-        && let Ok(m) = fs::metadata(rel)
-        && !seen.insert((m.dev(), m.ino()))
+    if !rel.as_os_str().is_empty()
+        && let Some(id) = map.dev_ino(rel)
+        && !seen.insert(id)
     {
         return leaf(name, rel, Kind::Junk, "link cycle");
     }
@@ -146,7 +94,6 @@ pub fn delve(
     };
 
     let mut frameworks = crate::framework::sniff_dir_frameworks(room.dirs.iter());
-
     let ghidra_why = crate::framework::sniff_ghidra_extension(map, rel, &room, &mut frameworks);
 
     let has_git = room.dirs.contains(".git");
@@ -161,54 +108,37 @@ pub fn delve(
             kids.push(leaf(f.clone(), &frel, Kind::Warn, "unsupported archive"));
             continue;
         }
-        match f.as_str() {
-            "Cargo.toml" => {
-                push_eco(&mut ecos, Eco::Rust);
-                why.push("Cargo.toml");
-                if let Ok(b) = map.peek(&frel, 4096) {
-                    let s = String::from_utf8_lossy(&b);
-                    if s.contains("cdylib") || s.contains("staticlib") {
-                        push_eco(&mut ecos, Eco::Ffi);
-                        why.push("cdylib/staticlib");
+        if let Some((eco, desc)) = match_manifest(f) {
+            push_eco(&mut ecos, eco);
+            why.push(desc);
+            if f == "Cargo.toml"
+                && let Ok(b) = map.peek(&frel, 4096)
+            {
+                let s = String::from_utf8_lossy(&b);
+                if s.contains("cdylib") || s.contains("staticlib") {
+                    push_eco(&mut ecos, Eco::Ffi);
+                    why.push("cdylib/staticlib");
+                }
+            }
+        } else {
+            match f.as_str() {
+                "manifest.json" => {
+                    let mk = crate::manifest::sniff_manifest(map, &frel);
+                    if mk != crate::manifest::ManifestKind::Other {
+                        push_eco(&mut ecos, Eco::Js);
+                        why.push(crate::manifest::describe(mk));
                     }
                 }
-            }
-            "Package.swift" => {
-                push_eco(&mut ecos, Eco::Swift);
-                why.push("Package.swift");
-            }
-            "pyproject.toml" | "setup.py" | "requirements.txt" => {
-                push_eco(&mut ecos, Eco::Py);
-                why.push("python manifest");
-            }
-            "build.zig" | "build.zig.zon" => {
-                push_eco(&mut ecos, Eco::Zig);
-                why.push("zig manifest");
-            }
-            "CMakeLists.txt" | "Makefile" | "meson.build" => {
-                push_eco(&mut ecos, Eco::C);
-                why.push("c/c++ build");
-            }
-            "package.json" => {
-                push_eco(&mut ecos, Eco::Js);
-                why.push("package.json");
-            }
-            "manifest.json" => {
-                let mk = crate::manifest::sniff_manifest(map, &frel);
-                if mk != crate::manifest::ManifestKind::Other {
-                    push_eco(&mut ecos, Eco::Js);
-                    why.push(crate::manifest::describe(mk));
+                "AGENTS.md" | "CLAUDE.md" | ".cursorrules" => {
+                    kids.push(leaf(f.clone(), &frel, Kind::Ai, "ai instructions"));
                 }
+                ".git" => {
+                    let desc = crate::git::sniff_git(map, &frel, false);
+                    kids.push(leaf(f.clone(), &frel, Kind::Meta, &desc));
+                }
+                _ if is_media(f) => media += 1,
+                _ => {}
             }
-            "AGENTS.md" | "CLAUDE.md" | ".cursorrules" => {
-                kids.push(leaf(f.clone(), &frel, Kind::Ai, "ai instructions"));
-            }
-            ".git" => {
-                let desc = crate::git::sniff_git(map, &frel, false);
-                kids.push(leaf(f.clone(), &frel, Kind::Meta, &desc));
-            }
-            _ if is_media(f) => media += 1,
-            _ => {}
         }
         for fw in crate::framework::sniff_manifest_frameworks(map, &frel, f) {
             if !frameworks.contains(&fw) {
@@ -292,18 +222,6 @@ pub fn delve(
     }
 }
 
-fn leaf(name: String, rel: &Path, kind: Kind, why: &str) -> Node {
-    Node {
-        name,
-        rel: rel.to_path_buf(),
-        kind,
-        ecos: vec![],
-        frameworks: vec![],
-        why: why.into(),
-        kids: vec![],
-    }
-}
-
 fn is_media(f: &str) -> bool {
     Path::new(f)
         .extension()
@@ -333,73 +251,19 @@ pub fn sniff_file(p: &Path, name: &str) -> Node {
     let meta_len = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
     let size_hint = format!("{meta_len} B");
 
+    if let Some((eco, desc)) = match_manifest(name) {
+        return Node {
+            name: name.into(),
+            rel: rel.into(),
+            kind: Kind::Proj,
+            ecos: vec![eco],
+            why: format!("{desc} ({size_hint})"),
+            kids: vec![],
+            frameworks: vec![],
+        };
+    }
+
     match name {
-        "Cargo.toml" => {
-            return Node {
-                name: name.into(),
-                rel: rel.into(),
-                kind: Kind::Proj,
-                ecos: vec![Eco::Rust],
-                why: format!("Rust manifest ({size_hint})"),
-                kids: vec![],
-                frameworks: vec![],
-            };
-        }
-        "Package.swift" => {
-            return Node {
-                name: name.into(),
-                rel: rel.into(),
-                kind: Kind::Proj,
-                ecos: vec![Eco::Swift],
-                why: format!("Swift manifest ({size_hint})"),
-                kids: vec![],
-                frameworks: vec![],
-            };
-        }
-        "pyproject.toml" | "setup.py" | "requirements.txt" => {
-            return Node {
-                name: name.into(),
-                rel: rel.into(),
-                kind: Kind::Proj,
-                ecos: vec![Eco::Py],
-                why: format!("Python manifest ({size_hint})"),
-                kids: vec![],
-                frameworks: vec![],
-            };
-        }
-        "build.zig" | "build.zig.zon" => {
-            return Node {
-                name: name.into(),
-                rel: rel.into(),
-                kind: Kind::Proj,
-                ecos: vec![Eco::Zig],
-                why: format!("Zig manifest ({size_hint})"),
-                kids: vec![],
-                frameworks: vec![],
-            };
-        }
-        "CMakeLists.txt" | "Makefile" | "meson.build" => {
-            return Node {
-                name: name.into(),
-                rel: rel.into(),
-                kind: Kind::Proj,
-                ecos: vec![Eco::C],
-                why: format!("C/C++ build ({size_hint})"),
-                kids: vec![],
-                frameworks: vec![],
-            };
-        }
-        "package.json" => {
-            return Node {
-                name: name.into(),
-                rel: rel.into(),
-                kind: Kind::Proj,
-                ecos: vec![Eco::Js],
-                why: format!("JS/Node manifest ({size_hint})"),
-                kids: vec![],
-                frameworks: vec![],
-            };
-        }
         "manifest.json" => {
             let mk = fs::read(p)
                 .map(|b| crate::manifest::sniff_manifest_bytes(&b[..b.len().min(4096)]))
@@ -461,10 +325,4 @@ pub fn sniff_file(p: &Path, name: &str) -> Node {
         Kind::File,
         &format!("{kind_desc}, {size_hint}"),
     )
-}
-
-fn push_eco(ecos: &mut Vec<Eco>, eco: Eco) {
-    if !ecos.contains(&eco) {
-        ecos.push(eco);
-    }
 }
