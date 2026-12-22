@@ -3,16 +3,19 @@ mod framework;
 mod git;
 mod manifest;
 mod map;
+mod model;
 mod render;
 
-use delve::{Node, delve, unsupported_archive};
-use map::{CrateZip, Map};
-use render::{collect_unknowns, draw};
 use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+
+use delve::delve;
+use map::{CrateZip, Map};
+use model::{Node, unsupported_archive};
+use render::{collect_unknowns, draw};
 
 fn expand_tilde(raw: &str) -> PathBuf {
     if let Some(rest) = raw.strip_prefix("~/") {
